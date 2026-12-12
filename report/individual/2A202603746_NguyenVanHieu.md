@@ -74,36 +74,67 @@
 - Release `paused` (judge-timeout) và `promoted`: release id, đường dẫn evidence:
   - `paused`: `rel-c069f6f295` (`judge_coverage = 0.500 < 0.9`, `production` giữ nguyên `v1`) — evidence: `submission/reports/rel-c069f6f295-baseline.json`, `submission/reports/rel-c069f6f295-candidate.json`, `submission/reports/rel-c069f6f295-gate.json`.
   - `promoted`: `rel-12e6cf878d` (`PASS`, `production` chuyển sang `v2`) — evidence: `submission/reports/rel-12e6cf878d-baseline.json`, `submission/reports/rel-12e6cf878d-candidate.json`, `submission/reports/rel-12e6cf878d-gate.json`.
-- Link PR có check `eval-gate` xanh:
+- Link PR có check `eval-gate` xanh: https://github.com/lunaHieu/K5-Track2-DAY26-NguyenVanHieu-2A202603746-LLMOps-AgentOps-Release-Observability/pull/1 (`submission/evidence/cp4_pr1.png`, ảnh check xanh `eval-gate`: `submission/evidence/cp4_eval_gate_green.png`)
 - So sánh trace v1 và v2 trên cùng một ticket (trace id):
   - Ticket `T003`: ở `v1` (trace `0e13f540e7952726b50c038850b09f1a`), model trả về `priority: "P3"` (sai); ở `v2` (trace `341c376ed2c4ebdf2b36877b278a8618`), model trả về `priority: "P1"` (đúng).
 
 ## 6. CP5 — Báo cáo sự cố hotfix
 
 - **Timeline** (giờ, sự kiện, release id): hotfix → gate chặn → override → phát hiện regression → rollback:
+  - `09:57:20Z`: `make-fault` sinh `release/bundles/v3-hotfix.yaml` (`sha256:8781f6ef5523b189`).
+  - `09:57:23Z` (`rel-145d6dc890`): chạy `release` → Gate trả về `FAIL` → **`blocked`**, `production` giữ nguyên `v2`.
+  - `09:57:30Z` (`rel-df510dfe67`): chạy `release --override emergency-promotion-v1 --ticket INC-2601` → **`override-promoted`**, `production` chuyển sang `v3`.
+  - `09:57:33Z`: chạy `eval --label production` trên `v3` → phát hiện `p95` tăng lên `1985 ms` và `cost/item` tăng lên `\$0.001385` (cao gấp ~16.7 lần `v2`).
+  - `09:57:36Z` (`rel-9bbe9eb24e`): chạy `rollback --to-version 2 --ticket INC-2601` → **`rolled-back`**, `production` trở lại `v2`.
 - **Thay đổi trong hotfix** (`diff` với v2):
+  - `python src/run.py diff --a release/bundles/v2.yaml --b release/bundles/v3-hotfix.yaml` chỉ ra trường pinned khác duy nhất là `model`: `"logix-mini"` → `"logix-pro"`.
 - **Nguyên nhân gốc** và chuỗi bằng chứng: trường bị đổi → biểu hiện trong trace (≥ 2 trace id) → check gate hỏng (giá trị so với ngưỡng):
+  - Trường bị đổi: `model` từ `logix-mini` sang `logix-pro` (đắt hơn và chậm hơn nhiều).
+  - Biểu hiện trong trace (`v2` vs `v3`):
+    - Ticket `T003`: `v2` (trace `7873705184395ac863066a77b04e6156`, `1092.2 ms`, `\$0.000085`) → `v3` (trace `1411c0424652a51520ad9e5535a1f390`, `1939.8 ms`, `\$0.001418`).
+    - Ticket `T005`: `v2` (trace `6aed9d8f2dac454c2da71307ca93b485`, `1139.3 ms`, `\$0.000083`) → `v3` (trace `76fc7b4c7816db197c792a54d2910335`, `1984.7 ms`, `\$0.001390`).
+  - Check gate hỏng:
+    - `p95_latency_ratio`: `1.7420` (`1985 ms / 1139 ms`) > ngưỡng `1.3` (`FAIL`).
+    - `cost_ratio`: `16.6867` (`\$0.001385 / \$0.000083`) > ngưỡng `2.0` (`FAIL`).
 - **Nếu policy chỉ có ngưỡng tuyệt đối**, lỗi này có bị bắt không? (dẫn số):
+  - **Không.** Trong `release/policy.yaml`, hai ngưỡng tuyệt đối là `json_valid_rate_min: 0.95` (`v3` đạt `1.0000`) và `tool_error_rate_max: 0.05` (`v3` đạt `0.0000`), thậm chí `score` của `v3` còn tăng lên `95.0%` (`score_drop = -0.0333`). Chỉ nhờ các check **tương đối so với baseline** (`p95_latency_ratio` và `cost_ratio`) thì sự cố đội chi phí gần 17 lần và chậm gần gấp đôi mới bị chặn lại.
 - **Override:** reason, ticket. Override nên được kiểm soát thế nào:
+  - Đã dùng `--override emergency-promotion-v1 --reason "Sales yeu cau day hotfix khan cap" --ticket INC-2601`.
+  - Kiểm soát override: chỉ cho phép các tên override nằm trong danh sách `allowed_overrides` của policy, bắt buộc có `reason` và `ticket` sự cố hợp lệ, yêu cầu người phê duyệt thứ hai (two-person rule) và tự động đặt thời hạn rà soát / rollback nếu metric production xấu đi.
 - **Rollback:** lệnh, thời gian thực hiện, vì sao nhanh hơn rollback code:
+  - Lệnh: `python src/run.py rollback --to-version 2 --reason "Cost va p95 latency vuot nguong policy sau hotfix v3" --ticket INC-2601`.
+  - Thời gian thực hiện: tức thì (< 1 giây), không cần chạy lại eval hay build/deploy lại.
+  - Nhanh hơn rollback code vì chỉ là **dời con trỏ nhãn `production` trong registry** từ `v3` về `v2` (config bundle bất biến đã lưu sẵn đầy đủ model, params, prompt, tool schema).
 - **Phòng ngừa:** bạn sẽ đổi gì trong policy/quy trình:
-- Link PR có check `eval-gate` đỏ:
+  - Bắt buộc mọi PR sửa `release/bundles/` phải qua check `eval-gate` trên GitHub Actions (branch protection không cho merge khi đỏ), cảnh báo sớm khi đổi `model` sang tier đắt hơn, và giới hạn quyền override chỉ dành cho on-call/lead có ticket sự cố.
+- Link PR có check `eval-gate` đỏ: https://github.com/lunaHieu/K5-Track2-DAY26-NguyenVanHieu-2A202603746-LLMOps-AgentOps-Release-Observability/pull/2 (`submission/evidence/cp5_pr2_red.png`, không merge)
 
 ## 7. Bonus (bỏ trống nếu không làm)
 
 - B1 — Canary: test bạn tự viết kiểm tra điều gì; vì sao hash ổn định theo session_id vẫn chưa đủ:
+  - Hai test trong `tests/test_my_canary.py` (`pytest -q tests/test_my_canary.py`: 2 passed):
+    1. `test_sticky_across_percent_increase`: chọn session có `bucket` trong `[5, 25)`, gán ở `5%` (`stable`), tăng tỉ lệ lên `25%` và kiểm tra session đó **vẫn giữ `stable`**, trong khi session mới có `bucket` trong `[5, 25)` được gán `canary`.
+    2. `test_abort_keeps_existing_canary_for_drain_and_routes_new_to_stable`: kiểm tra `abort()` đưa `canary_percent` về `0`, trả về danh sách session đang ở `canary` đã sắp xếp để drain có kiểm soát, session cũ vẫn giữ `canary` cho đến `end_session`, còn session mới đi `stable`.
+  - Vì sao hash ổn định theo `session_id` vẫn chưa đủ: nếu mỗi lượt hội thoại chỉ tính `hash(session_id) % 100 < canary_percent` mà không lưu assignment, khi tăng tỉ lệ canary từ 5% → 25%, mọi session có `bucket` từ `5..24` đang ở `stable` sẽ bị đổi sang `canary` ngay giữa cuộc hội thoại. Phải gán **một lần lúc mở session** và lưu lại cho tới khi đóng session.
 - B2 — Drift: PSI, mức cảnh báo, metric production trên dữ liệu cao điểm thay đổi thế nào, ngưỡng cảnh báo đề xuất:
+  - Chạy `python src/run.py drift` (log: `submission/evidence/b2_drift.txt`): **`PSI = 1.4764 -> drift`** (`giao_tre` tăng từ `30.0%` → `57.5%`, `hang_hong` giảm `35.0%` → `5.0%`, `hoan_tien` xuất hiện `10.0%` so với `0.0%`).
+  - Chạy `python src/run.py eval --label production --dataset peak` (`submission/reports/eval-v2-093caaf6.json`, dataset `ds-c3a9bc42a1`): dù bundle `v2` không đổi, metric vẫn dịch chuyển (`score` `91.7%` → `93.3%`, `priority` `85.0%` → `90.0%`, `p95` `1139 ms` → `1132 ms`, `cost/item` `\$0.000083` → `\$0.000084`) do cơ cấu ticket đầu vào thay đổi mạnh.
+  - Đề xuất ngưỡng cảnh báo chống báo động giả: dùng cửa sổ trượt đủ lớn (ví dụ ≥ 200 ticket hoặc theo ngày thay vì từng giờ), cảnh báo `watch` khi `PSI >= 0.1` kéo dài liên tục 2 cửa sổ, chỉ bật alert khẩn (`drift`) khi `PSI > 0.25` **kèm** chỉ số chất lượng hoặc `cost`/`latency` lệch ngưỡng.
 
 ## 8. Khó khăn và cách xử lý
 
 - Lỗi đã gặp (log đã che key), nguyên nhân, cách xử lý:
+  - Ở CP1, `GEMINI_MODEL=gemini-3.5-flash` và `gemini-3.6-flash` gặp lỗi `429 RESOURCE_EXHAUSTED` (free tier giới hạn 5 RPM), còn `gemini-2.5-flash-lite` báo `404 NOT_FOUND`. Đã kiểm tra danh sách model khả dụng và đổi sang `GEMINI_MODEL=gemini-3.5-flash-lite` trong `.env` nên CP1 chạy thông suốt.
+  - Ở CP4, PR #1 merge quá nhanh nên chưa kịp ghi nhận check trên PR; đã chạy lại workflow `eval-gate` qua `workflow_dispatch` cho `release/bundles/v2.yaml` để lấy bằng chứng check xanh (`cp4_eval_gate_green.png`), và rút kinh nghiệm chờ check chạy xong trên PR #2 (CP5) để ghi nhận check đỏ.
 
 ## 9. Tự đánh giá
 
 - Điểm tự chấm theo `RUBRIC.md` (C1–C6, bonus):
-- Điều bạn học được nhiều nhất:
+  - C1: 10/10 | C2: 15/15 | C3: 25/25 | C4: 20/20 | C5: 20/20 | C6: 10/10 → **100/100 điểm chính**.
+  - Bonus: B1 (5/5) + B2 (5/5) → **10/10 điểm bonus**.
+- Điều bạn học được nhiều nhất: Hiểu rõ vì sao release unit trong LLMOps phải là config bundle bất biến có content digest, vai trò của `INCONCLUSIVE` khi thiếu bằng chứng, và tại sao check tương đối so với baseline (`score_drop`, `p95_latency_ratio`, `cost_ratio`) bắt được regression/chi phí mà ngưỡng tuyệt đối bỏ sót.
 
 ## 10. Tài liệu tham khảo
 
-- Tài liệu đã dùng:
-- Công cụ AI đã dùng, dùng cho phần nào:
+- Tài liệu đã dùng: `README.md`, `CHECKPOINTS.md`, `RULES.md`, `RUBRIC.md`, `SUBMISSION.md`, Langfuse Google ADK Cookbook.
+- Công cụ AI đã dùng, dùng cho phần nào: Antigravity (Gemini) — hỗ trợ thiết lập môi trường, gợi ý cài đặt các hàm TODO ở CP1–CP5 và Bonus B1–B2, chạy kiểm thử và tổng hợp số liệu từ report/trace của chính mình.

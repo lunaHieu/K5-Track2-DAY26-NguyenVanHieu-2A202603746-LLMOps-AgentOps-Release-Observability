@@ -18,6 +18,15 @@
       "commit_message": "Bo sung luat P1/P2/P3, quy tac escalate va vi du de cai thien priority va escalate",
       "created_at": "2026-12-12T09:48:40+00:00",
       "langfuse_version": 2
+    },
+    {
+      "version": 3,
+      "digest": "sha256:8781f6ef5523b189",
+      "bundle_path": "release/bundles/v3-hotfix.yaml",
+      "model": "logix-pro",
+      "commit_message": "Nâng model để tăng chất lượng phân loại",
+      "created_at": "2026-12-12T09:57:22+00:00",
+      "langfuse_version": 3
     }
   ],
   "labels": {
@@ -37,6 +46,27 @@
       "to": 2,
       "at": "2026-12-12T09:48:47+00:00",
       "reason": "gate PASS (rel-12e6cf878d)"
+    },
+    {
+      "label": "production",
+      "from": 2,
+      "to": 2,
+      "at": "2026-12-12T09:57:00+00:00",
+      "reason": "rollback: Cost va p95 latency vuot nguong policy sau hotfix v3 (INC-2601)"
+    },
+    {
+      "label": "production",
+      "from": 2,
+      "to": 3,
+      "at": "2026-12-12T09:57:29+00:00",
+      "reason": "override emergency-promotion-v1: Sales yeu cau day hotfix khan cap (INC-2601)"
+    },
+    {
+      "label": "production",
+      "from": 3,
+      "to": 2,
+      "at": "2026-12-12T09:57:35+00:00",
+      "reason": "rollback: Cost va p95 latency vuot nguong policy sau hotfix v3 (INC-2601)"
     }
   ]
 }
